@@ -235,6 +235,18 @@ def virtual_temperature(T, qv, Tunit = "K", qvunit = "kg/kg"):
     Tv = T * (qv + epsilon) / epsilon / (1 + qv)
     return Tv
 
+def virtual_potential_temperature(T, qv, P, P_ref = 100000, Tunit = "K", qvunit = "kg/kg", Punit = "Pa", P_refunit = "Pa"):
+    """theta_v=theta_v(qv+epsilon)/epsilon/(1+qv) (also approx to theta_v(1+0.61qv))
+    """
+    T  = Tunitconversion(T, Tunit, aimunit="K")
+    P  = Punitconversion(P, Punit, aimunit="Pa")
+    P_ref  = Punitconversion(P_ref, P_refunit, aimunit="Pa")
+    qv = Qunitconversion(qv, nowunit=qvunit, aimunit="kg/kg")
+    pt = potential_temperature(T, P, P_ref)
+    vpt = virtual_temperature(pt, qv)
+    return vpt
+
+
 if __name__ == "__main__":
     T = 25
     P = 1000
