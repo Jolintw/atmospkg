@@ -1,6 +1,7 @@
 import numpy as np
 
 from mypkgs.processor.numericalmethod import central_diff, central_diff_4thorder
+from mypkgs.processor.array_process import broadcast_to_high
 from atmospkg.constant import constants
 
 def divergence(u, v, x_1D, y_1D, xaxis = -1, yaxis = -2, ndiff = 2):
@@ -78,3 +79,67 @@ def frontal_diagnostic(frontal_variable, latitude):
     latitude_rad = latitude / 180 * np.pi
     f = constants.f(latitude_rad)
     return frontal_variable / f / t_gradient_0
+
+def bouyancy_by_virtual_potential_temperature(theta_v, theta_v_env, q_h = 0, q_h_env = 0):
+    """calculate bounyancy
+
+    Args:
+        theta_v (float): virtual potential temperature (K)
+        theta_v_env (_type_): environment virtual potential temperature (K)
+        q_h (float, optional): hydrometer mixing ratio (kg/kg; including ice, rain and cloud). Defaults to 0.
+        q_h_env (float, optional): environment hydrometer mixing ratio (kg/kg; including ice, rain and cloud). Defaults to 0.
+    """
+    g = constants.g
+    if len(theta_v_env.shape) == 1:
+        theta_v_env = broadcast_to_high(theta_v_env, theta_v.shape)
+    if isinstance(q_h_env, np.ndarray):
+        if len(q_h_env.shape) == 1:
+            q_h_env = broadcast_to_high(q_h_env, theta_v.shape)
+    B = g * ((theta_v - theta_v_env) / theta_v_env - (q_h - q_h_env))
+    return B
+
+
+def cold_pool_strength_height(B, z, CPH_threshold=-0.005, *, extend_to_surface=False):
+    """Return C (m/s) and H (m MSL), both (ny, nx).
+
+    B (m/s²) has shape (nz, ny, nx). z (m MSL) is (nz,) or B.shape.
+    Use the surface-connected run of B <= CPH_threshold. If the run
+    reaches the data top, truncate there. A missing B before the first
+    threshold exceedance makes both outputs NaN. No cold pool gives zeros.
+    Set extend_to_surface=True to hold B[0] constant from 0 to z[0].
+    """
+    B = np.asarray(B)
+    z = np.asarray(z, dtype=float)
+    if z.shape == (B.shape[0],):
+        z = broadcast_to_high(z, B.shape)
+    if not np.isfinite(CPH_threshold) or CPH_threshold > 0:
+        raise ValueError("CPH_threshold must be finite and <= 0")
+
+    dz = np.diff(z, axis=0)
+    if not np.isfinite(z).all() or (dz <= 0).any() or (z[0] < 0).any():
+        raise ValueError("z must be finite, nonnegative and strictly increasing")
+    if not extend_to_surface and (z[0] != 0).any():
+        raise ValueError("Start z at 0 m AGL or set extend_to_surface=True")
+
+    # Keep only the contiguous cold layers starting at the bottom.
+    finite = np.isfinite(B)
+    inside = np.logical_and.accumulate(finite & (B <= CPH_threshold), axis=0)
+    n = inside.sum(axis=0)
+
+    def pick(a, k):
+        return np.take_along_axis(a, k[None], axis=0)[0]
+
+    H = pick(np.broadcast_to(z, B.shape), np.maximum(n - 1, 0))
+    H = np.where(n > 0, H, 0.0)
+    missing = ~pick(finite, np.minimum(n, B.shape[0] - 1))
+
+    # The upper endpoint must be inside. Factor 2 cancels trapezoid 1/2.
+    area2 = np.zeros(inside[1:].shape, dtype=float)
+    np.add(B[:-1], B[1:], out=area2, where=inside[1:], dtype=float)
+    area2 *= dz
+    integral2 = area2.sum(axis=0)
+    if extend_to_surface:
+        integral2 += 2 * z[0] * np.where(inside[0], B[0], 0.0)
+
+    C = np.sqrt(-integral2)
+    return np.where(missing, np.nan, C), np.where(missing, np.nan, H)

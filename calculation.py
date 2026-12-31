@@ -246,7 +246,6 @@ def virtual_potential_temperature(T, qv, P, P_ref = 100000, Tunit = "K", qvunit 
     vpt = virtual_temperature(pt, qv)
     return vpt
 
-
 if __name__ == "__main__":
     T = 25
     P = 1000
